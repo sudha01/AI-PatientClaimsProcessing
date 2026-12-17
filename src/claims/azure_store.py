@@ -1,0 +1,107 @@
+"""Claim storage on the local Azure emulator (Blob, Table, Queue)."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+from azure.data.tables import TableServiceClient
+from azure.storage.blob import BlobServiceClient, ContentSettings
+from azure.storage.queue import QueueClient
+
+# Public emulator account printed by `floci az env`. Not a cloud secret.
+FLOCI_CONNECTION_STRING = (
+    "DefaultEndpointsProtocol=http;"
+    "AccountName=devstoreaccount1;"
+    "AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMh0==;"
+    "BlobEndpoint=http://localhost.floci.io:4577/devstoreaccount1;"
+    "QueueEndpoint=http://localhost.floci.io:4577/devstoreaccount1-queue;"
+    "TableEndpoint=http://localhost.floci.io:4577/devstoreaccount1-table;"
+)
+
+CONTAINER_NAME = "claims-inbound"
+TABLE_NAME = "claims"
+QUEUE_NAME = "claim-jobs"
+PARTITION_KEY = "claim"
+
+
+class AzureClaimStore:
+    def __init__(self, connection_string: str) -> None:
+        self.connection_string = connection_string
+        blob_service = BlobServiceClient.from_connection_string(connection_string)
+        self.container = blob_service.get_container_client(CONTAINER_NAME)
+        table_service = TableServiceClient.from_connection_string(connection_string)
+        self.table = table_service.create_table_if_not_exists(TABLE_NAME)
+        self.queue = QueueClient.from_connection_string(connection_string, QUEUE_NAME)
+        self._ensure_container()
+        self._ensure_queue()
+
+    @classmethod
+    def from_env(cls) -> "AzureClaimStore":
+        connection_string = os.environ.get(
+            "AZURE_STORAGE_CONNECTION_STRING",
+            FLOCI_CONNECTION_STRING,
+        )
+        return cls(connection_string)
+
+    def create_claim(self, filename: str, content: bytes) -> dict[str, Any]:
+        document_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        blob_name = f"{document_id}.pdf"
+        self.container.upload_blob(
+            name=blob_name,
+            data=content,
+            overwrite=True,
+            content_settings=ContentSettings(content_type="application/pdf"),
+        )
+        record = {
+            "PartitionKey": PARTITION_KEY,
+            "RowKey": document_id,
+            "document_id": document_id,
+            "filename": filename,
+            "status": "UPLOADED",
+            "blob_name": blob_name,
+            "created_at": now,
+            "updated_at": now,
+            "size_bytes": len(content),
+        }
+        self.table.upsert_entity(record)
+        self.queue.send_message(document_id)
+        return _public_record(record)
+
+    def download_pdf(self, document_id: str) -> bytes:
+        return self.container.download_blob(f"{document_id}.pdf").readall()
+
+    def get_claim(self, document_id: str) -> dict[str, Any] | None:
+        try:
+            entity = self.table.get_entity(partition_key=PARTITION_KEY, row_key=document_id)
+        except ResourceNotFoundError:
+            return None
+        return _public_record(entity)
+
+    def _ensure_container(self) -> None:
+        try:
+            self.container.create_container()
+        except ResourceExistsError:
+            return
+
+    def _ensure_queue(self) -> None:
+        try:
+            self.queue.create_queue()
+        except ResourceExistsError:
+            return
+
+
+def _public_record(entity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "document_id": entity["document_id"],
+        "filename": entity["filename"],
+        "status": entity["status"],
+        "blob_name": entity["blob_name"],
+        "created_at": entity["created_at"],
+        "updated_at": entity["updated_at"],
+        "size_bytes": int(entity["size_bytes"]),
+    }

@@ -314,6 +314,10 @@ paket-files/
 
 # Python Tools for Visual Studio (PTVS)
 __pycache__/
+.pytest_cache/
+.venv/
+data/
+chroma/
 *.pyc
 
 # Cake - Uncomment if you are using it
