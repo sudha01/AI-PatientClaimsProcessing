@@ -5,6 +5,16 @@ from claims.app import create_app
 PDF = b"%PDF-1.4 local claim"
 
 
+class FakeLLM:
+    def ping(self) -> bool:
+        return True
+
+
+class FakeVectors:
+    def ping(self) -> bool:
+        return True
+
+
 class MemoryStore:
     def __init__(self) -> None:
         self.records: dict[str, dict] = {}
@@ -32,8 +42,10 @@ class MemoryStore:
 
 
 def test_health() -> None:
-    client = TestClient(create_app(MemoryStore()))
-    assert client.get("/health").json() == {"status": "ok"}
+    client = TestClient(create_app(MemoryStore(), FakeLLM(), FakeVectors()))
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["checks"]["ollama"] is True
 
 
 def test_upload_returns_accepted() -> None:

@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Protocol
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from claims.azure_store import AzureClaimStore
 from claims.indexer import index_claim, open_collection, search_claim
+from claims.interfaces import LLMClient, VectorStore
+from claims.llm import get_llm_client
+from claims.vectorstore import get_policy_store
 
 PDF_CONTENT_TYPE = "application/pdf"
+DEFAULT_CORS_ORIGINS = ",".join(
+    f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (3000, 4200, 5173, 8080)
+)
 
 
 class ClaimStore(Protocol):
@@ -18,14 +27,65 @@ class ClaimStore(Protocol):
     def get_claim(self, document_id: str) -> dict[str, Any] | None: ...
 
 
-def create_app(store: ClaimStore | None = None) -> FastAPI:
+def create_app(
+    store: ClaimStore | None = None,
+    llm: LLMClient | None = None,
+    policies: VectorStore | None = None,
+) -> FastAPI:
     claim_store = store or AzureClaimStore.from_env()
     app = FastAPI(title="Patient Claims Processing")
     app.state.store = claim_store
+    origins = os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[origin.strip() for origin in origins if origin.strip()],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    def check_ollama() -> bool:
+        try:
+            return (llm or get_llm_client()).ping()
+        except Exception:
+            return False
+
+    def check_chroma() -> bool:
+        try:
+            return (policies or get_policy_store(llm or get_llm_client())).ping()
+        except Exception:
+            return False
 
     @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, Any]:
+        ping = getattr(claim_store, "ping", None)
+        checks = {
+            "floci": bool(ping()) if ping else True,
+            "ollama": check_ollama(),
+            "chroma": check_chroma(),
+        }
+        return {"status": "ok" if all(checks.values()) else "degraded", "checks": checks}
+
+    @app.get("/claims")
+    def list_claims() -> list[dict[str, Any]]:
+        return claim_store.list_claims()  # type: ignore[attr-defined]
+
+    @app.get("/claims/{document_id}/pdf")
+    def get_pdf(document_id: str) -> StreamingResponse:
+        if claim_store.get_claim(document_id) is None:
+            raise HTTPException(status_code=404, detail="Claim not found")
+        content = claim_store.download_pdf(document_id)  # type: ignore[attr-defined]
+        return StreamingResponse(
+            iter([content]),
+            media_type=PDF_CONTENT_TYPE,
+            headers={"Content-Disposition": f'inline; filename="{document_id}.pdf"'},
+        )
+
+    @app.get("/claims/{document_id}/result")
+    def get_result(document_id: str) -> dict[str, Any]:
+        result = claim_store.get_result(document_id)  # type: ignore[attr-defined]
+        if result is None:
+            raise HTTPException(status_code=404, detail="Claim not found")
+        return result
 
     @app.post("/claims", status_code=202)
     async def create_claim(file: UploadFile = File(...)) -> dict[str, Any]:
