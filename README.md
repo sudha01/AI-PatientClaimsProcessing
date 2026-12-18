@@ -48,8 +48,12 @@ Statuses: `UPLOADED -> PROCESSING -> SUCCEEDED | NEEDS_REVIEW | FAILED`. Invalid
 
 ## OCR
 Floci has no OCR/Document Intelligence service, so OCR runs locally (pypdfium2 + RapidOCR, models ship with the pip
-package, no extra binaries). The worker (and `/index`) use the PDF text layer and fall back to OCR for scanned PDFs.
-`OCR_MODE=auto|always|off` (default `auto`), `OCR_MAX_PAGES` (default 5).
+package, no extra binaries). The worker (and `/index`) use each page's text layer and OCR only the pages that have none,
+so mixed text/scanned PDFs work. `OCR_MODE=auto|always|off` (default `auto`), `OCR_MAX_PAGES` (default 30).
+
+Multipage: long documents are split into ~8,000-char page chunks, each extracted by the LLM and merged (first patient
+name/DOB, union of codes, last amounts, lowest confidence). `GET /claims/{id}/result` also returns `page_count` and
+`text_source` (`pdf-text`, `ocr`, `mixed`). Limit: one PDF is treated as one claim (several claims in one PDF are not split).
 
 ## Tests
 `python -m pytest` (uses fakes, no network needed).

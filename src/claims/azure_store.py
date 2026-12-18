@@ -108,6 +108,8 @@ class AzureClaimStore:
             "findings": _loads(entity.get("findings_json"), []),
             "reasons": _loads(entity.get("reasons_json"), []),
             "error": entity.get("error") or None,
+            "page_count": int(entity["page_count"]) if entity.get("page_count") is not None else None,
+            "text_source": entity.get("text_source") or None,
         }
 
     def receive_jobs(self, max_messages: int = 5, visibility_timeout: int = 60) -> list[Any]:

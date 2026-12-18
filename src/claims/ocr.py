@@ -1,4 +1,4 @@
-"""Local OCR for scanned PDFs (pypdfium2 render + RapidOCR). No external service or binary needed."""
+"""Per-page text for claim PDFs: text layer first, local OCR (pypdfium2 + RapidOCR) for pages without text."""
 
 from __future__ import annotations
 
@@ -10,37 +10,56 @@ from pypdf import PdfReader
 
 MIN_TEXT_CHARS = 20
 RENDER_SCALE = 2.0
-MAX_PAGES = int(os.environ.get("OCR_MAX_PAGES", "5"))
+MAX_PAGES = int(os.environ.get("OCR_MAX_PAGES", "30"))
 _engine: Any = None
 
 
-def ocr_pdf(pdf_bytes: bytes) -> str:
-    """Render each page to an image and OCR it. Returns text, one detected line per row."""
-    import pypdfium2 as pdfium
-
+def _get_engine() -> Any:
     global _engine
     if _engine is None:
         from rapidocr import RapidOCR
 
         _engine = RapidOCR()
+    return _engine
+
+
+def ocr_page(document: Any, index: int) -> str:
+    image = document[index].render(scale=RENDER_SCALE).to_numpy()
+    return "\n".join(_get_engine()(image).txts or [])
+
+
+def ocr_pdf(pdf_bytes: bytes) -> str:
+    import pypdfium2 as pdfium
+
     document = pdfium.PdfDocument(pdf_bytes)
-    lines: list[str] = []
-    for index in range(min(len(document), MAX_PAGES)):
-        image = document[index].render(scale=RENDER_SCALE).to_numpy()
-        result = _engine(image)
-        lines.extend(result.txts or [])
-    return "\n".join(lines)
+    return "\n".join(ocr_page(document, i) for i in range(min(len(document), MAX_PAGES)))
+
+
+def read_pdf_pages(pdf_bytes: bytes) -> list[dict[str, Any]]:
+    """Return [{"page", "text", "source"}] per page; source is 'pdf-text' or 'ocr'.
+
+    OCR_MODE: auto (default, OCR only pages with no text layer) | always | off.
+    """
+    mode = os.environ.get("OCR_MODE", "auto").lower()
+    reader = PdfReader(BytesIO(pdf_bytes))
+    document = None
+    pages: list[dict[str, Any]] = []
+    for index, page in enumerate(reader.pages[:MAX_PAGES]):
+        text = page.extract_text() or ""
+        source = "pdf-text"
+        if mode != "off" and (mode == "always" or len(text.strip()) < MIN_TEXT_CHARS):
+            if document is None:
+                import pypdfium2 as pdfium
+
+                document = pdfium.PdfDocument(pdf_bytes)
+            text, source = ocr_page(document, index), "ocr"
+        pages.append({"page": index + 1, "text": text, "source": source})
+    return pages
 
 
 def read_pdf_text(pdf_bytes: bytes) -> tuple[str, str]:
-    """Return (text, source). Uses the PDF text layer, falling back to OCR when it is empty.
-
-    OCR_MODE: auto (default) | always | off.
-    """
-    mode = os.environ.get("OCR_MODE", "auto").lower()
-    if mode != "always":
-        reader = PdfReader(BytesIO(pdf_bytes))
-        text = "\n".join(page.extract_text() or "" for page in reader.pages)
-        if mode == "off" or len(text.strip()) >= MIN_TEXT_CHARS:
-            return text, "pdf-text"
-    return ocr_pdf(pdf_bytes), "ocr"
+    """Return (all text, source) where source is 'pdf-text', 'ocr' or 'mixed'."""
+    pages = read_pdf_pages(pdf_bytes)
+    sources = {p["source"] for p in pages}
+    source = sources.pop() if len(sources) == 1 else "mixed"
+    return "\n".join(p["text"] for p in pages), source

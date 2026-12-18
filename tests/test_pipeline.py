@@ -91,7 +91,10 @@ class FakeVectors:
 
 
 def run(reply: str | Exception, monkeypatch, dequeue: int = 1, max_attempts: int = 3):
-    monkeypatch.setattr("claims.graph.read_pdf_text", lambda pdf: ("Patient Name: Jane Synthetic", "pdf-text"))
+    monkeypatch.setattr(
+        "claims.graph.read_pdf_pages",
+        lambda pdf: [{"page": 1, "text": "Patient Name: Jane Synthetic", "source": "pdf-text"}],
+    )
     repo, vectors = FakeRepo(), FakeVectors()
     seed_policies(vectors)
     graph = build_graph(repo, FakeLLM(reply), vectors)
