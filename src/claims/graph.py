@@ -8,8 +8,8 @@ from typing import Any, Callable, TypedDict
 from langgraph.graph import END, StateGraph
 from pydantic import ValidationError
 
-from claims.indexer import extract_text as pdf_to_text
 from claims.interfaces import ClaimRepo, LLMClient, VectorStore
+from claims.ocr import read_pdf_text
 from claims.schemas import ExtractedClaim, Finding
 from claims.validation import status_for, validate_claim
 
@@ -26,6 +26,7 @@ class ClaimState(TypedDict, total=False):
     document_id: str
     pdf: bytes
     text: str
+    text_source: str
     claim: dict[str, Any] | None
     rules: list[dict[str, Any]]
     findings: list[dict[str, Any]]
@@ -56,7 +57,8 @@ def build_graph(repo: ClaimRepo, llm: LLMClient, policies: VectorStore) -> Any:
         return {"pdf": repo.download_pdf(state["document_id"])}
 
     def extract_text(state: ClaimState) -> ClaimState:
-        return {"text": pdf_to_text(state["pdf"])}
+        text, source = read_pdf_text(state["pdf"])
+        return {"text": text, "text_source": source}
 
     def llm_extract(state: ClaimState) -> ClaimState:
         text = state["text"].strip()

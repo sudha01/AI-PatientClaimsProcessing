@@ -10,6 +10,7 @@ import httpx
 from pypdf import PdfReader
 
 from claims.azure_store import AzureClaimStore
+from claims.ocr import read_pdf_text
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 EMBED_MODEL = os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text")
@@ -23,7 +24,7 @@ def index_claim(
     embed: Callable[[list[str]], list[list[float]]] | None = None,
 ) -> dict[str, Any]:
     pdf_bytes = store.download_pdf(document_id)
-    chunks = chunk_text(extract_text(pdf_bytes))
+    chunks = chunk_text(read_pdf_text(pdf_bytes)[0])
     if not chunks:
         raise ValueError("The PDF has no readable text")
 

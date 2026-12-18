@@ -46,5 +46,10 @@ Statuses: `UPLOADED -> PROCESSING -> SUCCEEDED | NEEDS_REVIEW | FAILED`. Invalid
 `claims/interfaces.py`; add an Azure OpenAI/Bedrock or Azure AI Search implementation and register it in
 `llm.py` / `vectorstore.py`).
 
+## OCR
+Floci has no OCR/Document Intelligence service, so OCR runs locally (pypdfium2 + RapidOCR, models ship with the pip
+package, no extra binaries). The worker (and `/index`) use the PDF text layer and fall back to OCR for scanned PDFs.
+`OCR_MODE=auto|always|off` (default `auto`), `OCR_MAX_PAGES` (default 5).
+
 ## Tests
 `python -m pytest` (uses fakes, no network needed).
