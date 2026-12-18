@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any, Protocol
 
@@ -13,6 +14,8 @@ from claims.azure_store import AzureClaimStore
 from claims.indexer import index_claim, open_collection, search_claim
 from claims.interfaces import LLMClient, VectorStore
 from claims.llm import get_llm_client
+from claims.schemas import ExtractedClaim
+from claims.validation import status_for, validate_claim
 from claims.vectorstore import get_policy_store
 
 PDF_CONTENT_TYPE = "application/pdf"
@@ -100,6 +103,35 @@ def create_app(
             "document_id": record["document_id"],
             "status": record["status"],
         }
+
+    @app.delete("/claims/{document_id}", status_code=204)
+    def delete_claim(document_id: str) -> None:
+        if not claim_store.delete_claim(document_id):  # type: ignore[attr-defined]
+            raise HTTPException(status_code=404, detail="Claim not found")
+        try:  # search chunks are best effort
+            collection = open_collection()
+            existing = collection.get(where={"document_id": document_id})
+            if existing["ids"]:
+                collection.delete(ids=existing["ids"])
+        except Exception:  # noqa: BLE001
+            pass
+
+    @app.put("/claims/{document_id}/result")
+    def save_review(document_id: str, claim: ExtractedClaim) -> dict[str, Any]:
+        """Save reviewer corrections, re-run the business checks and update the status."""
+        if claim_store.get_claim(document_id) is None:
+            raise HTTPException(status_code=404, detail="Claim not found")
+        findings = validate_claim(claim)
+        status = status_for(findings)
+        claim_store.update_status(  # type: ignore[attr-defined]
+            document_id,
+            status,
+            result_json=json.dumps(claim.model_dump(mode="json")),
+            findings_json=json.dumps([f.model_dump() for f in findings]),
+            reasons_json=json.dumps([f.message for f in findings if f.severity == "error"]),
+            error="",
+        )
+        return claim_store.get_result(document_id)  # type: ignore[attr-defined]
 
     @app.get("/claims/{document_id}")
     def get_claim(document_id: str) -> dict[str, Any]:

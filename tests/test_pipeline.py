@@ -53,6 +53,9 @@ class FakeRepo:
             return None
         return {"document_id": "d1", "status": self.row["status"], "extracted": GOOD, "findings": [], "reasons": [], "error": None}
 
+    def delete_claim(self, document_id: str) -> bool:
+        return document_id == "d1"
+
     def ping(self) -> bool:
         return True
 
@@ -206,3 +209,9 @@ def test_new_endpoints() -> None:
         "/claims", headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"}
     )
     assert cors.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+    assert client.delete("/claims/nope").status_code == 404
+    assert client.delete("/claims/d1").status_code == 204
+    saved = client.put("/claims/d1/result", json={**GOOD, "patient_responsibility": "5"})
+    assert saved.status_code == 200 and repo.row["status"] == "NEEDS_REVIEW"
+    assert client.put("/claims/d1/result", json={**GOOD, "bogus": 1}).status_code == 422

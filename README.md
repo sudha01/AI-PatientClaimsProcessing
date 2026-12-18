@@ -26,6 +26,16 @@ python -m uvicorn claims.app:create_app --factory --port 8000
 ```
 Try it: `curl -F "file=@samples/synthetic-claim.pdf" http://127.0.0.1:8000/claims`
 
+## UI
+React + Vite + TypeScript + Tailwind console in `ui/` (needs Node 20+; backend must be running):
+```
+cd ui
+npm install
+npm run dev      # http://localhost:5173 (set VITE_API_URL to change the API address)
+```
+Pages: At a glance (KPIs, donuts, confidence bars), Upload, Documents (review/edit/save/remove), Milestones
+(date filters), Risks, Admin (service health).
+
 ## API
 | Endpoint | Purpose |
 |---|---|
@@ -34,6 +44,8 @@ Try it: `curl -F "file=@samples/synthetic-claim.pdf" http://127.0.0.1:8000/claim
 | `GET /claims/{id}` | Status and metadata (`error`, `reasons` included) |
 | `GET /claims/{id}/result` | Extracted JSON, findings, review reasons |
 | `GET /claims/{id}/pdf` | The PDF, inline |
+| `PUT /claims/{id}/result` | Save reviewer corrections; re-validates and updates status |
+| `DELETE /claims/{id}` | Remove the claim, its PDF and search chunks |
 | `GET /health` | `ok`/`degraded` with Floci, Ollama and Chroma checks |
 
 Statuses: `UPLOADED -> PROCESSING -> SUCCEEDED | NEEDS_REVIEW | FAILED`. Invalid model JSON, low confidence
