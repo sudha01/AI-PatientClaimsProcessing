@@ -47,12 +47,22 @@ def read_pdf_pages(pdf_bytes: bytes) -> list[dict[str, Any]]:
     for index, page in enumerate(reader.pages[:MAX_PAGES]):
         text = page.extract_text() or ""
         source = "pdf-text"
-        if mode != "off" and (mode == "always" or len(text.strip()) < MIN_TEXT_CHARS):
+        has_image = False
+        if mode == "auto":
+            try:
+                has_image = len(page.images) > 0
+            except Exception:
+                has_image = False
+        needs_ocr = mode == "always" or len(text.strip()) < MIN_TEXT_CHARS or has_image
+        if mode != "off" and needs_ocr:
             if document is None:
                 import pypdfium2 as pdfium
 
                 document = pdfium.PdfDocument(pdf_bytes)
-            text, source = ocr_page(document, index), "ocr"
+            ocr_text = ocr_page(document, index)
+            # Keep typed text and add text found inside embedded images.
+            text = f"{text.strip()}\n{ocr_text}".strip() if len(text.strip()) >= MIN_TEXT_CHARS else ocr_text
+            source = "ocr"
         pages.append({"page": index + 1, "text": text, "source": source})
     return pages
 
