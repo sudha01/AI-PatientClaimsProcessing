@@ -11,6 +11,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
 OUT = Path(__file__).parent.parent / "samples" / "synthetic-claim-5pages.pdf"
+OUT_IMAGES = Path(__file__).parent.parent / "samples" / "synthetic-claim-5pages-images.pdf"
 
 PAGES = [
     ("Claim Cover Sheet", ["Patient Name: Jordan Mitchell", "Patient DOB: 1984-07-19",
@@ -38,6 +39,25 @@ def build_page(title: str, lines: list[str]) -> bytes:
     return buffer.getvalue()
 
 
+def build_image_page(title: str, lines: list[str]) -> bytes:
+    """Typed title only; the data lines are pasted in as an embedded image (text inside image)."""
+    from PIL import Image, ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+
+    image = Image.new("RGB", (1000, 80 + 70 * len(lines)), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype("arial.ttf", 44)
+    for i, line in enumerate(lines):
+        draw.text((20, 30 + i * 70), line, fill="black", font=font)
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=letter)
+    pdf.setFont("Helvetica-Bold", 18)
+    pdf.drawString(72, 720, title + " (typed title, details in image)")
+    pdf.drawImage(ImageReader(image), 72, 660 - image.height * 0.45, width=450, height=image.height * 0.45)
+    pdf.save()
+    return buffer.getvalue()
+
+
 def main() -> None:
     merged = pdfium.PdfDocument.new()
     for number, (title, lines) in enumerate(PAGES, start=1):
@@ -48,8 +68,17 @@ def main() -> None:
             image.save(buffer, format="PDF")
             page_pdf = buffer.getvalue()
         merged.import_pages(pdfium.PdfDocument(page_pdf))
-    merged.save(str(OUT))
-    print(OUT)
+    try:
+        merged.save(str(OUT))
+        print(OUT)
+    except PermissionError:
+        print(f"Skipped {OUT.name} (file is open elsewhere)")
+
+    embedded = pdfium.PdfDocument.new()
+    for title, lines in PAGES:
+        embedded.import_pages(pdfium.PdfDocument(build_image_page(title, lines)))
+    embedded.save(str(OUT_IMAGES))
+    print(OUT_IMAGES)
 
 
 if __name__ == "__main__":
