@@ -90,11 +90,14 @@ class FakeVectors:
         return True
 
 
-def run(reply: str | Exception, monkeypatch, dequeue: int = 1, max_attempts: int = 3):
-    monkeypatch.setattr("claims.graph.pdf_to_text", lambda pdf: "Patient Name: Jane Synthetic")
+def run(reply: str | Exception, monkeypatch, dequeue: int = 1, max_attempts: int = 3, indexer=None):
+    monkeypatch.setattr(
+        "claims.graph.read_pdf_pages",
+        lambda pdf: [{"page": 1, "text": "Patient Name: Jane Synthetic", "source": "pdf-text"}],
+    )
     repo, vectors = FakeRepo(), FakeVectors()
     seed_policies(vectors)
-    graph = build_graph(repo, FakeLLM(reply), vectors)
+    graph = build_graph(repo, FakeLLM(reply), vectors, indexer=indexer)
     message = SimpleNamespace(content="d1", dequeue_count=dequeue)
     outcome = process_job(repo, graph, message, max_attempts)
     return repo, message, outcome
@@ -159,6 +162,23 @@ def test_worker_retries_then_fails(monkeypatch) -> None:
     repo, message, outcome = run(RuntimeError("ollama down"), monkeypatch, dequeue=3)
     assert outcome == "FAILED" and repo.deleted == [message]
     assert "ollama down" in repo.row["error"]
+
+
+def test_success_is_indexed_automatically_but_not_needs_review(monkeypatch) -> None:
+    calls = []
+    run(json.dumps(GOOD), monkeypatch, indexer=lambda doc, text: calls.append((doc, text)))
+    assert calls == [("d1", "Patient Name: Jane Synthetic")]
+    calls.clear()
+    run(json.dumps({**GOOD, "patient_responsibility": 5}), monkeypatch, indexer=lambda d, t: calls.append(d))
+    assert calls == []
+
+
+def test_indexing_failure_does_not_fail_claim(monkeypatch) -> None:
+    def boom(doc, text):
+        raise RuntimeError("chroma down")
+
+    repo, message, outcome = run(json.dumps(GOOD), monkeypatch, indexer=boom)
+    assert outcome == "SUCCEEDED" and repo.deleted == [message]
 
 
 def test_worker_skips_finished_claims(monkeypatch) -> None:

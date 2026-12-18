@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, StateGraph
 from pydantic import ValidationError
 
-from claims.indexer import extract_text as pdf_to_text
 from claims.interfaces import ClaimRepo, LLMClient, VectorStore
+from claims.ocr import read_pdf_pages
 from claims.schemas import ExtractedClaim, Finding
 from claims.validation import status_for, validate_claim
 
@@ -19,18 +20,62 @@ SYSTEM_PROMPT = (
     "gross_charges, insurance_paid, discount, patient_responsibility (numbers in USD, no currency symbols), "
     "confidence (number 0..1 for how sure you are). Use null for anything not present. Do not invent values."
 )
-MAX_TEXT_CHARS = 12000
+MAX_CHUNK_CHARS = 8000
+MONEY_FIELDS = ("gross_charges", "insurance_paid", "discount", "patient_responsibility")
 
 
 class ClaimState(TypedDict, total=False):
     document_id: str
     pdf: bytes
-    text: str
+    pages: list[dict[str, Any]]
+    text_source: str
     claim: dict[str, Any] | None
     rules: list[dict[str, Any]]
     findings: list[dict[str, Any]]
     status: str
     error: str
+
+
+def chunk_pages(pages: list[dict[str, Any]], limit: int = MAX_CHUNK_CHARS) -> list[str]:
+    """Group consecutive pages (with page markers) into chunks of at most `limit` characters."""
+    chunks: list[str] = []
+    current = ""
+    for page in pages:
+        if not page["text"].strip():
+            continue
+        block = f"--- Page {page['page']} ---\n{page['text'].strip()}"[:limit]
+        if current and len(current) + len(block) + 1 > limit:
+            chunks.append(current)
+            current = ""
+        current = f"{current}\n{block}" if current else block
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def merge_claims(claims: list[ExtractedClaim]) -> ExtractedClaim:
+    """Combine per-chunk extractions of one claim.
+
+    Identity fields: first value found. Codes: union in order. Amounts: last value found (totals/summary
+    normally sit at the end). Confidence: lowest among chunks that found any data.
+    """
+    merged: dict[str, Any] = {"codes": []}
+    for claim in claims:
+        for name in ("patient_name", "patient_dob"):
+            if merged.get(name) is None and getattr(claim, name):
+                merged[name] = getattr(claim, name)
+        for code in claim.codes:
+            if code not in merged["codes"]:
+                merged["codes"].append(code)
+        for name in MONEY_FIELDS:
+            if getattr(claim, name) is not None:
+                merged[name] = getattr(claim, name)
+    informative = [
+        c.confidence for c in claims
+        if c.patient_name or c.patient_dob or c.codes or any(getattr(c, n) is not None for n in MONEY_FIELDS)
+    ]
+    merged["confidence"] = min(informative) if informative else min(c.confidence for c in claims)
+    return ExtractedClaim.model_validate(merged)
 
 
 def parse_extraction(raw: str) -> ExtractedClaim:
@@ -41,7 +86,12 @@ def parse_extraction(raw: str) -> ExtractedClaim:
     return ExtractedClaim.model_validate(data)
 
 
-def build_graph(repo: ClaimRepo, llm: LLMClient, policies: VectorStore) -> Any:
+def build_graph(
+    repo: ClaimRepo,
+    llm: LLMClient,
+    policies: VectorStore,
+    indexer: Callable[[str, str], Any] | None = None,
+) -> Any:
     def guarded(fn: Callable[[ClaimState], ClaimState]) -> Callable[[ClaimState], ClaimState]:
         def run(state: ClaimState) -> ClaimState:
             try:
@@ -56,18 +106,22 @@ def build_graph(repo: ClaimRepo, llm: LLMClient, policies: VectorStore) -> Any:
         return {"pdf": repo.download_pdf(state["document_id"])}
 
     def extract_text(state: ClaimState) -> ClaimState:
-        return {"text": pdf_to_text(state["pdf"])}
+        pages = read_pdf_pages(state["pdf"])
+        sources = {p["source"] for p in pages}
+        source = sources.pop() if len(sources) == 1 else "mixed"
+        return {"pages": pages, "text_source": source if pages else "none"}
 
     def llm_extract(state: ClaimState) -> ClaimState:
-        text = state["text"].strip()
-        if not text:
+        pages = state.get("pages", [])
+        if not any(p["text"].strip() for p in pages):
             return {"claim": None, "findings": [_err("NO_TEXT", "The PDF has no readable text.")]}
-        raw = llm.generate_json(SYSTEM_PROMPT, text[:MAX_TEXT_CHARS])
-        try:
-            claim = parse_extraction(raw)
-        except ValueError as exc:
-            return {"claim": None, "findings": [_err("INVALID_LLM_OUTPUT", f"Model output failed schema validation: {exc}")]}
-        return {"claim": claim.model_dump(mode="json"), "findings": []}
+        claims: list[ExtractedClaim] = []
+        for chunk in chunk_pages(pages):
+            try:
+                claims.append(parse_extraction(llm.generate_json(SYSTEM_PROMPT, chunk)))
+            except ValueError as exc:
+                return {"claim": None, "findings": [_err("INVALID_LLM_OUTPUT", f"Model output failed schema validation: {exc}")]}
+        return {"claim": merge_claims(claims).model_dump(mode="json"), "findings": []}
 
     def retrieve_rules(state: ClaimState) -> ClaimState:
         if state.get("claim") is None:
@@ -99,20 +153,32 @@ def build_graph(repo: ClaimRepo, llm: LLMClient, policies: VectorStore) -> Any:
             findings_json=json.dumps(state["findings"]),
             reasons_json=json.dumps(reasons),
             error="",
+            page_count=len(state.get("pages", [])),
+            text_source=state.get("text_source", ""),
         )
         return {"status": status}
+
+    def index(state: ClaimState) -> ClaimState:
+        # Best effort: indexing problems never change the claim's processing status.
+        if indexer is not None and state.get("status") == "SUCCEEDED":
+            text = "\n".join(p["text"] for p in state.get("pages", []))
+            try:
+                indexer(state["document_id"], text)
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).warning("Indexing %s failed: %s", state["document_id"], exc)
+        return {}
 
     def next_or_end(target: str) -> Callable[[ClaimState], str]:
         return lambda state: END if state.get("error") else target
 
     graph = StateGraph(ClaimState)
-    steps = [download, extract_text, llm_extract, retrieve_rules, validate, save]
+    steps = [download, extract_text, llm_extract, retrieve_rules, validate, save, index]
     for step in steps:
         graph.add_node(step.__name__, guarded(step))
     graph.set_entry_point("download")
     for current, following in zip(steps, steps[1:]):
         graph.add_conditional_edges(current.__name__, next_or_end(following.__name__))
-    graph.add_edge("save", END)
+    graph.add_edge("index", END)
     return graph.compile()
 
 

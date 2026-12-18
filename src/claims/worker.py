@@ -62,6 +62,7 @@ def run_once(repo: ClaimRepo, graph: Any) -> int:
 
 def main() -> None:
     from claims.azure_store import AzureClaimStore
+    from claims.indexer import index_text, open_collection
     from claims.llm import get_llm_client
     from claims.vectorstore import get_policy_store
 
@@ -69,7 +70,9 @@ def main() -> None:
     repo = AzureClaimStore.from_env()
     llm: LLMClient = get_llm_client()
     policies: VectorStore = get_policy_store(llm)
-    graph = build_graph(repo, llm, policies)
+    graph = build_graph(
+        repo, llm, policies, indexer=lambda doc_id, text: index_text(doc_id, text, open_collection())
+    )
     log.info("Worker started; polling queue (policy rules loaded: %s)", policies.count())
     while True:
         try:
