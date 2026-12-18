@@ -24,7 +24,16 @@ def index_claim(
     embed: Callable[[list[str]], list[list[float]]] | None = None,
 ) -> dict[str, Any]:
     pdf_bytes = store.download_pdf(document_id)
-    chunks = chunk_text(read_pdf_text(pdf_bytes)[0])
+    return index_text(document_id, read_pdf_text(pdf_bytes)[0], collection, embed)
+
+
+def index_text(
+    document_id: str,
+    text: str,
+    collection: Any,
+    embed: Callable[[list[str]], list[list[float]]] | None = None,
+) -> dict[str, Any]:
+    chunks = chunk_text(text)
     if not chunks:
         raise ValueError("The PDF has no readable text")
 

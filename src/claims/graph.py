@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -85,7 +86,12 @@ def parse_extraction(raw: str) -> ExtractedClaim:
     return ExtractedClaim.model_validate(data)
 
 
-def build_graph(repo: ClaimRepo, llm: LLMClient, policies: VectorStore) -> Any:
+def build_graph(
+    repo: ClaimRepo,
+    llm: LLMClient,
+    policies: VectorStore,
+    indexer: Callable[[str, str], Any] | None = None,
+) -> Any:
     def guarded(fn: Callable[[ClaimState], ClaimState]) -> Callable[[ClaimState], ClaimState]:
         def run(state: ClaimState) -> ClaimState:
             try:
@@ -152,17 +158,27 @@ def build_graph(repo: ClaimRepo, llm: LLMClient, policies: VectorStore) -> Any:
         )
         return {"status": status}
 
+    def index(state: ClaimState) -> ClaimState:
+        # Best effort: indexing problems never change the claim's processing status.
+        if indexer is not None and state.get("status") == "SUCCEEDED":
+            text = "\n".join(p["text"] for p in state.get("pages", []))
+            try:
+                indexer(state["document_id"], text)
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).warning("Indexing %s failed: %s", state["document_id"], exc)
+        return {}
+
     def next_or_end(target: str) -> Callable[[ClaimState], str]:
         return lambda state: END if state.get("error") else target
 
     graph = StateGraph(ClaimState)
-    steps = [download, extract_text, llm_extract, retrieve_rules, validate, save]
+    steps = [download, extract_text, llm_extract, retrieve_rules, validate, save, index]
     for step in steps:
         graph.add_node(step.__name__, guarded(step))
     graph.set_entry_point("download")
     for current, following in zip(steps, steps[1:]):
         graph.add_conditional_edges(current.__name__, next_or_end(following.__name__))
-    graph.add_edge("save", END)
+    graph.add_edge("index", END)
     return graph.compile()
 
 
