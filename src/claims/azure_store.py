@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -82,6 +83,46 @@ class AzureClaimStore:
             return None
         return _public_record(entity)
 
+    def list_claims(self) -> list[dict[str, Any]]:
+        entities = self.table.query_entities(f"PartitionKey eq '{PARTITION_KEY}'")
+        records = [_public_record(entity) for entity in entities]
+        return sorted(records, key=lambda record: record["created_at"], reverse=True)
+
+    def update_status(self, document_id: str, status: str, **fields: Any) -> None:
+        """Set status plus extra string/number columns, bumping updated_at."""
+        entity = dict(self.table.get_entity(partition_key=PARTITION_KEY, row_key=document_id))
+        entity.update(fields)
+        entity["status"] = status
+        entity["updated_at"] = datetime.now(timezone.utc).isoformat()
+        self.table.upsert_entity(entity)
+
+    def get_result(self, document_id: str) -> dict[str, Any] | None:
+        try:
+            entity = self.table.get_entity(partition_key=PARTITION_KEY, row_key=document_id)
+        except ResourceNotFoundError:
+            return None
+        return {
+            "document_id": document_id,
+            "status": entity["status"],
+            "extracted": _loads(entity.get("result_json"), None),
+            "findings": _loads(entity.get("findings_json"), []),
+            "reasons": _loads(entity.get("reasons_json"), []),
+            "error": entity.get("error") or None,
+        }
+
+    def receive_jobs(self, max_messages: int = 5, visibility_timeout: int = 60) -> list[Any]:
+        return list(self.queue.receive_messages(max_messages=max_messages, visibility_timeout=visibility_timeout))
+
+    def delete_job(self, message: Any) -> None:
+        self.queue.delete_message(message)
+
+    def ping(self) -> bool:
+        try:
+            self.container.get_container_properties()
+            return True
+        except Exception:
+            return False
+
     def _ensure_container(self) -> None:
         try:
             self.container.create_container()
@@ -95,8 +136,19 @@ class AzureClaimStore:
             return
 
 
+def _loads(value: Any, default: Any) -> Any:
+    if not value:
+        return default
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _public_record(entity: dict[str, Any]) -> dict[str, Any]:
     return {
+        "error": entity.get("error") or None,
+        "reasons": _loads(entity.get("reasons_json"), []),
         "document_id": entity["document_id"],
         "filename": entity["filename"],
         "status": entity["status"],
