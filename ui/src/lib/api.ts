@@ -1,4 +1,4 @@
-import type { Claim, ClaimResult, Extracted, Health } from './types'
+import type { Claim, ClaimResult, Extracted, Health, LogEntry } from './types'
 
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
 
@@ -21,6 +21,7 @@ export const api = {
   health: () => request<Health>('/health'),
   listClaims: () => request<Claim[]>('/claims'),
   getResult: (id: string) => request<ClaimResult>(`/claims/${id}/result`),
+  getLogs: (id: string) => request<{ entries: LogEntry[] }>(`/claims/${id}/logs`),
   upload: (file: File) => {
     const body = new FormData()
     body.append('file', file)

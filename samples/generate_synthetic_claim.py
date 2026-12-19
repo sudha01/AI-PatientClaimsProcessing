@@ -1,4 +1,4 @@
-"""Write one synthetic claim PDF for local upload tests."""
+﻿"""Write one synthetic claim PDF for local upload tests."""
 
 from pathlib import Path
 
@@ -21,7 +21,7 @@ def main() -> None:
         "NDC or CPT Codes: J1234, 99213",
         "Gross Charges: $1,200.50",
         "Insurance Paid: $800.00",
-        "ConnectiveRx Discount: $358.50",
+        "Rx Discount: $358.50",
         "Patient Responsibility: $42.00",
     ]
     y = 700

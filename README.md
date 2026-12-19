@@ -43,6 +43,7 @@ Pages: At a glance (KPIs, donuts, confidence bars), Upload, Documents (review/ed
 | `GET /claims` | List claims, newest first |
 | `GET /claims/{id}` | Status and metadata (`error`, `reasons` included) |
 | `GET /claims/{id}/result` | Extracted JSON, findings, review reasons |
+| `GET /claims/{id}/logs` | Per-step processing log (stored in blob as `{id}.log.jsonl`) |
 | `GET /claims/{id}/pdf` | The PDF, inline |
 | `PUT /claims/{id}/result` | Save reviewer corrections; re-validates and updates status |
 | `DELETE /claims/{id}` | Remove the claim, its PDF and search chunks |

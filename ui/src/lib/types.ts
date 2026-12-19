@@ -46,6 +46,13 @@ export interface ClaimResult {
   text_source: string | null
 }
 
+export interface LogEntry {
+  ts: string
+  level: 'info' | 'warning' | 'error'
+  step: string
+  message: string
+}
+
 export interface Health {
   status: 'ok' | 'degraded'
   checks: Record<string, boolean>
