@@ -162,6 +162,17 @@ Statuses: `UPLOADED -> PROCESSING -> SUCCEEDED | NEEDS_REVIEW | FAILED`. Invalid
 `claims/interfaces.py`; add an Azure OpenAI/Bedrock or Azure AI Search implementation and register it in
 `llm.py` / `vectorstore.py`).
 
+## Email notifications (optional)
+
+The worker can email a PHI-free alert (claim ID and status only) when a claim ends `NEEDS_REVIEW` or `FAILED`. It is off unless configured. Gmail needs 2-step verification and an [App Password](https://myaccount.google.com/apppasswords). Set these before starting the worker:
+
+```powershell
+$env:NOTIFY_TO="you@gmail.com"; $env:SMTP_USER="you@gmail.com"; $env:SMTP_PASSWORD="<app password>"
+# optional: $env:NOTIFY_ON="SUCCEEDED,NEEDS_REVIEW,FAILED"; $env:SMTP_HOST="smtp.gmail.com"; $env:SMTP_PORT="587"
+```
+
+Send failures are logged on the claim and never change its status. Floci's Communication Services Email only emulates; it does not deliver to Gmail.
+
 ## OCR
 Floci has no OCR/Document Intelligence service, so OCR runs locally (pypdfium2 + RapidOCR, models ship with the pip
 package, no extra binaries). The worker (and `/index`) use each page's text layer and OCR only the pages that have none,

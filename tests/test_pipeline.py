@@ -100,7 +100,7 @@ class FakeVectors:
         return True
 
 
-def run(reply: str | Exception, monkeypatch, dequeue: int = 1, max_attempts: int = 3, indexer=None):
+def run(reply: str | Exception, monkeypatch, dequeue: int = 1, max_attempts: int = 3, indexer=None, notifier=None):
     monkeypatch.setattr(
         "claims.graph.read_pdf_pages",
         lambda pdf: [{"page": 1, "text": "Patient Name: Jane Synthetic", "source": "pdf-text"}],
@@ -109,7 +109,7 @@ def run(reply: str | Exception, monkeypatch, dequeue: int = 1, max_attempts: int
     seed_policies(vectors)
     graph = build_graph(repo, FakeLLM(reply), vectors, indexer=indexer)
     message = SimpleNamespace(content="d1", dequeue_count=dequeue)
-    outcome = process_job(repo, graph, message, max_attempts)
+    outcome =     process_job(repo, graph, message, max_attempts, notifier=notifier)
     return repo, message, outcome
 
 
@@ -173,6 +173,31 @@ def test_worker_invalid_json_needs_review(monkeypatch) -> None:
     assert outcome == "NEEDS_REVIEW"
     assert repo.deleted == [message]
     assert "schema validation" in json.loads(repo.row["reasons_json"])[0]
+
+
+class FakeNotifier:
+    def __init__(self, fail: bool = False) -> None:
+        self.sent, self.fail = [], fail
+
+    def send(self, subject: str, body: str) -> None:
+        if self.fail:
+            raise OSError("smtp down")
+        self.sent.append((subject, body))
+
+
+def test_notifies_on_needs_review_only_and_without_phi(monkeypatch) -> None:
+    n = FakeNotifier()
+    run(json.dumps({**GOOD, "patient_responsibility": 5}), monkeypatch, notifier=n)
+    assert len(n.sent) == 1 and "NEEDS_REVIEW" in n.sent[0][0]
+    assert "Jane" not in n.sent[0][1]
+    n2 = FakeNotifier()
+    run(json.dumps(GOOD), monkeypatch, notifier=n2)
+    assert n2.sent == []
+
+
+def test_notification_failure_does_not_change_status(monkeypatch) -> None:
+    _, _, outcome = run(json.dumps({**GOOD, "patient_responsibility": 5}), monkeypatch, notifier=FakeNotifier(fail=True))
+    assert outcome == "NEEDS_REVIEW"
 
 
 def test_worker_retries_then_fails(monkeypatch) -> None:
