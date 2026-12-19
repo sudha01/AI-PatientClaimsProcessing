@@ -5,6 +5,9 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $env:PYTHONPATH = Join-Path $root "src"
 
+$notifyCfg = Join-Path $PSScriptRoot "notify.local.ps1"
+if (Test-Path $notifyCfg) { . $notifyCfg }
+
 function Test-Port($port) {
     try { (New-Object Net.Sockets.TcpClient).Connect("127.0.0.1", $port); $true } catch { $false }
 }
