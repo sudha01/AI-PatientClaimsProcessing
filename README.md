@@ -164,7 +164,7 @@ Statuses: `UPLOADED -> PROCESSING -> SUCCEEDED | NEEDS_REVIEW | FAILED`. Invalid
 
 ## Email notifications (optional)
 
-The worker can email a PHI-free alert (claim ID and status only) when a claim ends `NEEDS_REVIEW` or `FAILED`. It is off unless configured. Gmail needs 2-step verification and an [App Password](https://myaccount.google.com/apppasswords). Set these before starting the worker:
+The worker emails on `NEEDS_REVIEW`/`FAILED`; the API also emails when a reviewer approves a claim (`PUT /claims/{id}/result` ends `SUCCEEDED`). **Set the variables in both the API and worker terminals** (they are read from environment variables; there is no UI setting yet). It is off unless configured. Gmail needs 2-step verification and an [App Password](https://myaccount.google.com/apppasswords).
 
 ```powershell
 $env:NOTIFY_TO="you@gmail.com"; $env:SMTP_USER="you@gmail.com"; $env:SMTP_PASSWORD="<app password>"

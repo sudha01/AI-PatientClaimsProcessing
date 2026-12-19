@@ -39,10 +39,12 @@ def get_notifier() -> Notifier | None:
     )
 
 
-def notify_status(notifier: Notifier | None, document_id: str, status: str, detail: str = "") -> str | None:
-    """Send a PHI-free email for statuses in NOTIFY_ON. Returns an error string, or None."""
+def notify_status(
+    notifier: Notifier | None, document_id: str, status: str, detail: str = "", always: bool = False
+) -> str | None:
+    """Send a PHI-free email for statuses in NOTIFY_ON (or always). Returns an error string, or None."""
     wanted = {s.strip() for s in os.environ.get("NOTIFY_ON", "NEEDS_REVIEW,FAILED").split(",")}
-    if notifier is None or status not in wanted:
+    if notifier is None or not (always or status in wanted):
         return None
     try:
         notifier.send(

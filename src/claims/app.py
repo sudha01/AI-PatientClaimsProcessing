@@ -15,6 +15,7 @@ from claims.eventlog import log_event
 from claims.indexer import index_claim, open_collection, search_claim
 from claims.interfaces import LLMClient, VectorStore
 from claims.llm import get_llm_client
+from claims.notify import get_notifier, notify_status
 from claims.schemas import ExtractedClaim
 from claims.validation import status_for, validate_claim
 from claims.vectorstore import get_policy_store
@@ -37,6 +38,7 @@ def create_app(
     policies: VectorStore | None = None,
 ) -> FastAPI:
     claim_store = store or AzureClaimStore.from_env()
+    notifier = get_notifier()
     app = FastAPI(title="Patient Claims Processing")
     app.state.store = claim_store
     origins = os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
@@ -139,6 +141,13 @@ def create_app(
             error="",
         )
         log_event(claim_store, document_id, status, f"Reviewer saved corrections; status is {status}")
+        if status == "SUCCEEDED":
+            err = notify_status(
+                notifier, document_id, status, "The claim was approved after review.", always=True
+            )
+            if notifier is not None:
+                msg = f"Approval email failed: {err}" if err else "Approval email sent"
+                log_event(claim_store, document_id, "NOTIFY", msg, "warning" if err else "info")
         return claim_store.get_result(document_id)  # type: ignore[attr-defined]
 
     @app.get("/claims/{document_id}")
