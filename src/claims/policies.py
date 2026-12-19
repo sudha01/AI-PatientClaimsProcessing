@@ -1,4 +1,4 @@
-"""Synthetic sample policy rules and a seeding entry point.
+﻿"""Synthetic sample policy rules and a seeding entry point.
 
 Run `python -m claims.seed_policies` once; it is idempotent.
 """
@@ -15,7 +15,7 @@ POLICY_RULES: list[dict[str, str]] = [
     {"id": "POL-003", "title": "Patient responsibility arithmetic",
      "text": "Patient responsibility must equal gross charges minus insurance paid minus any manufacturer discount. Any mismatch greater than one cent requires manual review."},
     {"id": "POL-004", "title": "Copay assistance discount",
-     "text": "A ConnectiveRx copay assistance discount may not exceed the amount remaining after insurance payment, and the patient responsibility may not be negative."},
+     "text": "A Rx copay assistance discount may not exceed the amount remaining after insurance payment, and the patient responsibility may not be negative."},
     {"id": "POL-005", "title": "Insurance paid limit",
      "text": "Insurance paid must not exceed gross charges. If it does, the claim is flagged as a possible overpayment and requires manual review."},
     {"id": "POL-006", "title": "High value claims",

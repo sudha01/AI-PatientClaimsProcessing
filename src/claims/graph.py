@@ -10,6 +10,7 @@ from langgraph.graph import END, StateGraph
 from pydantic import ValidationError
 
 from claims.interfaces import ClaimRepo, LLMClient, VectorStore
+from claims.eventlog import log_event
 from claims.ocr import read_pdf_pages
 from claims.schemas import ExtractedClaim, Finding
 from claims.validation import status_for, validate_claim
@@ -86,6 +87,30 @@ def parse_extraction(raw: str) -> ExtractedClaim:
     return ExtractedClaim.model_validate(data)
 
 
+def _describe(step: str, state: ClaimState, result: ClaimState) -> str:
+    merged: dict[str, Any] = {**state, **result}
+    if step == "download":
+        return f"Downloaded PDF from blob storage ({len(merged.get('pdf', b''))} bytes)"
+    if step == "extract_text":
+        return f"Read {len(merged.get('pages', []))} page(s) using {merged.get('text_source')}"
+    if step == "llm_extract":
+        if merged.get("claim") is None:
+            return "No structured data extracted: " + "; ".join(f["message"] for f in merged.get("findings", []))
+        confidence = merged["claim"].get("confidence")
+        return f"LLM extracted structured fields (confidence {confidence})"
+    if step == "retrieve_rules":
+        return f"Retrieved {len(merged.get('rules', []))} policy rule(s) from the vector store"
+    if step == "validate":
+        errors = [f for f in merged.get("findings", []) if f["severity"] == "error"]
+        warnings = [f for f in merged.get("findings", []) if f["severity"] == "warning"]
+        return f"Validation finished: {len(errors)} error(s), {len(warnings)} warning(s)" + "".join(f"; {f['code']}" for f in errors)
+    if step == "save":
+        return f"Saved result; status is {merged.get('status')}"
+    if step == "index":
+        return "Indexed document text for search" if merged.get("status") == "SUCCEEDED" else "Indexing skipped"
+    return "Step completed"
+
+
 def build_graph(
     repo: ClaimRepo,
     llm: LLMClient,
@@ -94,10 +119,15 @@ def build_graph(
 ) -> Any:
     def guarded(fn: Callable[[ClaimState], ClaimState]) -> Callable[[ClaimState], ClaimState]:
         def run(state: ClaimState) -> ClaimState:
+            document_id = state["document_id"]
             try:
-                return fn(state)
+                result = fn(state)
             except Exception as exc:  # noqa: BLE001 - worker decides retry vs FAILED
-                return {"error": f"{fn.__name__}: {type(exc).__name__}: {exc}"}
+                message = f"{fn.__name__}: {type(exc).__name__}: {exc}"
+                log_event(repo, document_id, fn.__name__, f"Step failed: {exc}", "error")
+                return {"error": message}
+            log_event(repo, document_id, fn.__name__, _describe(fn.__name__, state, result))
+            return result
 
         run.__name__ = fn.__name__
         return run

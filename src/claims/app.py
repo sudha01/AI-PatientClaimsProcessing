@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from claims.azure_store import AzureClaimStore
+from claims.eventlog import log_event
 from claims.indexer import index_claim, open_collection, search_claim
 from claims.interfaces import LLMClient, VectorStore
 from claims.llm import get_llm_client
@@ -83,6 +84,12 @@ def create_app(
             headers={"Content-Disposition": f'inline; filename="{document_id}.pdf"'},
         )
 
+    @app.get("/claims/{document_id}/logs")
+    def get_logs(document_id: str) -> dict[str, Any]:
+        if claim_store.get_claim(document_id) is None:
+            raise HTTPException(status_code=404, detail="Claim not found")
+        return {"document_id": document_id, "entries": claim_store.get_log(document_id)}  # type: ignore[attr-defined]
+
     @app.get("/claims/{document_id}/result")
     def get_result(document_id: str) -> dict[str, Any]:
         result = claim_store.get_result(document_id)  # type: ignore[attr-defined]
@@ -131,6 +138,7 @@ def create_app(
             reasons_json=json.dumps([f.message for f in findings if f.severity == "error"]),
             error="",
         )
+        log_event(claim_store, document_id, status, f"Reviewer saved corrections; status is {status}")
         return claim_store.get_result(document_id)  # type: ignore[attr-defined]
 
     @app.get("/claims/{document_id}")

@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from claims.graph import build_graph
+from claims.eventlog import log_event
 from claims.interfaces import ClaimRepo, LLMClient, VectorStore
 from claims.schemas import (
     STATUS_FAILED,
@@ -31,6 +32,7 @@ def process_job(repo: ClaimRepo, graph: Any, message: Any, max_attempts: int = M
         repo.delete_job(message)
         return "SKIPPED"
 
+    log_event(repo, document_id, "PROCESSING", f"Worker picked up the claim (attempt {attempts} of {max_attempts})")
     repo.update_status(document_id, STATUS_PROCESSING, attempts=attempts)
     try:
         final = graph.invoke({"document_id": document_id})
@@ -40,6 +42,8 @@ def process_job(repo: ClaimRepo, graph: Any, message: Any, max_attempts: int = M
 
     if not error:
         repo.delete_job(message)
+        level = "warning" if final["status"] == "NEEDS_REVIEW" else "info"
+        log_event(repo, document_id, final["status"], f"Processing complete: {final['status']}", level)
         return final["status"]
 
     log.warning("claim %s attempt %s failed: %s", document_id, attempts, error)
@@ -47,9 +51,11 @@ def process_job(repo: ClaimRepo, graph: Any, message: Any, max_attempts: int = M
         reason = f"Failed after {attempts} attempts. Last error: {error}"
         repo.update_status(document_id, STATUS_FAILED, error=reason, reasons_json="[]")
         repo.delete_job(message)
+        log_event(repo, document_id, STATUS_FAILED, reason, "error")
         return STATUS_FAILED
     # Leave the message on the queue; it reappears after the visibility timeout.
     repo.update_status(document_id, STATUS_UPLOADED, error=f"Retrying after error: {error}")
+    log_event(repo, document_id, "RETRY", f"Attempt {attempts} failed, will retry: {error}", "warning")
     return "RETRY"
 
 

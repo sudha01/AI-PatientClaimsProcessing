@@ -1,4 +1,4 @@
-"""Generate samples/synthetic-claim-5pages.pdf (synthetic data only).
+﻿"""Generate samples/synthetic-claim-5pages.pdf (synthetic data only).
 
 Pages 1-3 and 5 have a text layer; page 4 is an image-only scan, so OCR is exercised.
 """
@@ -22,7 +22,7 @@ PAGES = [
                         "No real patient data is contained in this document."]),
     ("Insurance Explanation of Benefits (scanned page)",
      ["Insurance Paid: 950.00", "Allowed Amount: 1500.00", "Deductible Applied: 0.00"]),
-    ("Claim Summary", ["Gross Charges: 1500.00", "Insurance Paid: 950.00", "ConnectiveRx Discount: 500.00",
+    ("Claim Summary", ["Gross Charges: 1500.00", "Insurance Paid: 950.00", "Rx Discount: 500.00",
                        "Patient Responsibility: 50.00"]),
 ]
 

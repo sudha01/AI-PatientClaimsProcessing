@@ -27,6 +27,7 @@ class FakeRepo:
     def __init__(self, status: str = "UPLOADED") -> None:
         self.row: dict[str, Any] = {"document_id": "d1", "status": status, "filename": "c.pdf"}
         self.deleted: list[Any] = []
+        self.logs: list[dict] = []
         self.history: list[str] = []
 
     def download_pdf(self, document_id: str) -> bytes:
@@ -44,6 +45,12 @@ class FakeRepo:
 
     def delete_job(self, message: Any) -> None:
         self.deleted.append(message)
+
+    def append_log(self, document_id: str, step: str, message: str, level: str = "info") -> None:
+        self.logs.append({"level": level, "step": step, "message": message})
+
+    def get_log(self, document_id: str) -> list[dict]:
+        return self.logs
 
     def list_claims(self) -> list[dict]:
         return [self.row]
@@ -144,7 +151,16 @@ def test_worker_success(monkeypatch) -> None:
     assert repo.history == ["PROCESSING", "SUCCEEDED"]
     assert repo.deleted == [message]
     assert json.loads(repo.row["result_json"])["patient_name"] == "Jane Synthetic"
+    steps = [entry["step"] for entry in repo.logs]
+    assert steps == ["PROCESSING", "download", "extract_text", "llm_extract", "retrieve_rules", "validate", "save", "index", "SUCCEEDED"]
 
+
+def test_logs_endpoint() -> None:
+    repo = FakeRepo()
+    repo.logs.append({"level": "info", "step": "download", "message": "ok"})
+    client = TestClient(create_app(repo, FakeLLM("{}"), FakeVectors()))
+    assert client.get("/claims/d1/logs").json()["entries"][0]["step"] == "download"
+    assert client.get("/claims/nope/logs").status_code == 404
 
 def test_worker_mismatch_needs_review(monkeypatch) -> None:
     repo, _, outcome = run(json.dumps({**GOOD, "patient_responsibility": 5}), monkeypatch)

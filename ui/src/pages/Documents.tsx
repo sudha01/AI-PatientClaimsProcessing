@@ -1,11 +1,11 @@
-import { AlertTriangle, CheckCircle2, ExternalLink, Save, Search, Trash2 } from 'lucide-react'
+﻿import { AlertTriangle, CheckCircle2, ExternalLink, Save, Search, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useClaims } from '../components/claims-context'
 import { ConfidenceBar, RangeFilter, StatusBadge } from '../components/shared'
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, PageHeader, Select } from '../components/ui/kit'
 import { api } from '../lib/api'
-import type { Claim, ClaimResult, ClaimStatus, Extracted } from '../lib/types'
+import type { Claim, ClaimResult, ClaimStatus, Extracted, LogEntry } from '../lib/types'
 import { cn, DEFAULT_RANGE, formatDate, inRange, money, STATUS_META, type RangeValue } from '../lib/utils'
 
 interface Form {
@@ -49,6 +49,43 @@ function validate(f: Form): Errors {
   return errors
 }
 
+function LogPanel({ claim }: { claim: Claim }) {
+  const [entries, setEntries] = useState<LogEntry[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    const load = () =>
+      api
+        .getLogs(claim.document_id)
+        .then((r) => live && (setEntries(r.entries), setError(null)))
+        .catch((e) => live && setError(e instanceof Error ? e.message : 'Failed to load logs'))
+    void load()
+    const timer = setInterval(() => void load(), 3000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [claim.document_id, claim.updated_at])
+
+  const tone = { info: 'text-slate-300', warning: 'text-amber-300', error: 'text-red-400' }
+  return (
+    <div className="p-5">
+      <div className="mb-2 text-xs text-muted">Processing log read from blob storage ({claim.document_id}.log.jsonl)</div>
+      <div className="max-h-[560px] overflow-y-auto rounded-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed">
+        {error && <div className="text-red-400">{error}</div>}
+        {entries?.length === 0 && <div className="text-slate-500">No log entries yet.</div>}
+        {entries?.map((e, i) => (
+          <div key={i} className={tone[e.level] ?? tone.info}>
+            <span className="text-slate-500">{new Date(e.ts).toLocaleTimeString('en-US', { hour12: false })}</span>{' '}
+            <span className="inline-block w-28 text-sky-300">{e.step}</span> {e.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Review({ claim }: { claim: Claim }) {
   const { refresh } = useClaims()
   const navigate = useNavigate()
@@ -57,7 +94,7 @@ function Review({ claim }: { claim: Claim }) {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
-  const [tab, setTab] = useState<'form' | 'pdf'>('form')
+  const [tab, setTab] = useState<'form' | 'pdf' | 'logs'>('form')
 
   const settled = claim.status === 'SUCCEEDED' || claim.status === 'NEEDS_REVIEW' || claim.status === 'FAILED'
   useEffect(() => {
@@ -146,18 +183,20 @@ function Review({ claim }: { claim: Claim }) {
       </div>
 
       <div className="flex gap-1 border-b border-line px-3 pt-2">
-        {(['form', 'pdf'] as const).map((t) => (
+        {(['form', 'pdf', 'logs'] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
             className={cn('cursor-pointer border-b-2 px-3 py-2 text-sm font-medium', tab === t ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}
           >
-            {t === 'form' ? 'Extracted data' : 'Document'}
+            {t === 'form' ? 'Extracted data' : t === 'pdf' ? 'Document' : 'Logs'}
           </button>
         ))}
       </div>
 
-      {tab === 'pdf' ? (
+      {tab === 'logs' ? (
+        <LogPanel claim={claim} />
+      ) : tab === 'pdf' ? (
         <iframe title="Claim PDF" src={api.pdfUrl(claim.document_id)} className="h-[640px] w-full rounded-b-xl" />
       ) : !settled ? (
         <Empty>This document is still being processed. Results will appear automatically.</Empty>
@@ -190,7 +229,7 @@ function Review({ claim }: { claim: Claim }) {
               [
                 ['gross_charges', 'Gross charges'],
                 ['insurance_paid', 'Insurance paid'],
-                ['discount', 'ConnectiveRx discount'],
+                ['discount', 'Rx discount'],
                 ['patient_responsibility', 'Patient responsibility'],
               ] as const
             ).map(([key, label]) => (

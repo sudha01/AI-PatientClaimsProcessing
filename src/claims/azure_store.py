@@ -26,6 +26,7 @@ FLOCI_CONNECTION_STRING = (
 CONTAINER_NAME = "claims-inbound"
 TABLE_NAME = "claims"
 QUEUE_NAME = "claim-jobs"
+LOG_SUFFIX = ".log.jsonl"
 PARTITION_KEY = "claim"
 
 
@@ -71,6 +72,7 @@ class AzureClaimStore:
         }
         self.table.upsert_entity(record)
         self.queue.send_message(document_id)
+        self.append_log(document_id, "UPLOADED", f"Received {filename} ({len(content)} bytes); queued for processing")
         return _public_record(record)
 
     def download_pdf(self, document_id: str) -> bytes:
@@ -91,12 +93,38 @@ class AzureClaimStore:
     def delete_claim(self, document_id: str) -> bool:
         if self.get_claim(document_id) is None:
             return False
-        try:
-            self.container.delete_blob(f"{document_id}.pdf")
-        except ResourceNotFoundError:
-            pass
+        for name in (f"{document_id}.pdf", f"{document_id}{LOG_SUFFIX}"):
+            try:
+                self.container.delete_blob(name)
+            except ResourceNotFoundError:
+                pass
         self.table.delete_entity(partition_key=PARTITION_KEY, row_key=document_id)
         return True
+
+    def append_log(self, document_id: str, step: str, message: str, level: str = "info") -> None:
+        """Append an event to the claim's log blob ({id}.log.jsonl). One worker per claim, so no locking."""
+        entry = {"ts": datetime.now(timezone.utc).isoformat(), "level": level, "step": step, "message": message}
+        blob = self.container.get_blob_client(f"{document_id}{LOG_SUFFIX}")
+        try:
+            existing = blob.download_blob().readall()
+        except ResourceNotFoundError:
+            existing = b""
+        data = existing + (json.dumps(entry) + "\n").encode("utf-8")
+        blob.upload_blob(data, overwrite=True, content_settings=ContentSettings(content_type="application/x-ndjson"))
+
+    def get_log(self, document_id: str) -> list[dict[str, Any]]:
+        try:
+            raw = self.container.download_blob(f"{document_id}{LOG_SUFFIX}").readall()
+        except ResourceNotFoundError:
+            return []
+        entries = []
+        for line in raw.decode("utf-8").splitlines():
+            if line.strip():
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    continue
+        return entries
 
     def update_status(self, document_id: str, status: str, **fields: Any) -> None:
         """Set status plus extra string/number columns, bumping updated_at."""
