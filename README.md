@@ -16,6 +16,9 @@ rules (RAG) and business validations, and lets a reviewer approve or correct the
 
 ## Architecture
 
+![High-level architecture](docs/architecture.png)
+
+### Component view
 ```mermaid
 flowchart LR
     subgraph Client
