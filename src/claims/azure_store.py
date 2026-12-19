@@ -88,6 +88,16 @@ class AzureClaimStore:
         records = [_public_record(entity) for entity in entities]
         return sorted(records, key=lambda record: record["created_at"], reverse=True)
 
+    def delete_claim(self, document_id: str) -> bool:
+        if self.get_claim(document_id) is None:
+            return False
+        try:
+            self.container.delete_blob(f"{document_id}.pdf")
+        except ResourceNotFoundError:
+            pass
+        self.table.delete_entity(partition_key=PARTITION_KEY, row_key=document_id)
+        return True
+
     def update_status(self, document_id: str, status: str, **fields: Any) -> None:
         """Set status plus extra string/number columns, bumping updated_at."""
         entity = dict(self.table.get_entity(partition_key=PARTITION_KEY, row_key=document_id))
@@ -148,6 +158,8 @@ def _loads(value: Any, default: Any) -> Any:
 
 
 def _public_record(entity: dict[str, Any]) -> dict[str, Any]:
+    extracted = _loads(entity.get("result_json"), None) or {}
+    findings = _loads(entity.get("findings_json"), [])
     return {
         "error": entity.get("error") or None,
         "reasons": _loads(entity.get("reasons_json"), []),
@@ -158,4 +170,11 @@ def _public_record(entity: dict[str, Any]) -> dict[str, Any]:
         "created_at": entity["created_at"],
         "updated_at": entity["updated_at"],
         "size_bytes": int(entity["size_bytes"]),
+        "page_count": int(entity["page_count"]) if entity.get("page_count") is not None else None,
+        "text_source": entity.get("text_source") or None,
+        "patient_name": extracted.get("patient_name"),
+        "confidence": extracted.get("confidence"),
+        "gross_charges": extracted.get("gross_charges"),
+        "patient_responsibility": extracted.get("patient_responsibility"),
+        "finding_codes": [f.get("code") for f in findings if f.get("severity") != "info"],
     }
